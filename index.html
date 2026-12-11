@@ -1,0 +1,2183 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>GLASS SHATTER — 無限連打・画面粉砕演出</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#0b111b">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <meta name="claude:search" content="A full-screen glass-smashing toy: click or tap anywhere to shatter the screen into flying glass shards with sound effects. Five break styles (spiderweb, slash, tempered glass, vortex, earthquake) plus a random mix and a crack-then-burst mode, with combo counter. Dark blue glassy look, like a stress-relief smash game.">
+
+  <style>
+    /* =========================================
+       ベースレイアウト & リセット
+       ========================================= */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100dvw;
+      height: 100dvh;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 42%, #182436 0%, #0b111b 56%, #04070c 100%);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+      color: #ffffff;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    /* =========================================
+       メインキャンバス
+       ========================================= */
+    #shatterCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      touch-action: none;
+    }
+
+    /* =========================================
+       中央の初期ガイド（初回クリックでフェードアウト）
+       ========================================= */
+    #centerPrompt {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 2;
+      transition: opacity 0.28s ease, transform 0.28s ease;
+    }
+
+    #centerPrompt.hidden {
+      opacity: 0;
+      transform: scale(1.06);
+    }
+
+    .prompt-card {
+      text-align: center;
+      padding: 26px 42px;
+      border-radius: 20px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+
+    .prompt-ja {
+      font-size: clamp(1.2rem, 3.6vw, 1.95rem);
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      color: #f0f8ff;
+      text-shadow: 0 2px 18px rgba(125, 215, 255, 0.45);
+      margin-bottom: 8px;
+    }
+
+    .prompt-en {
+      font-size: clamp(0.72rem, 1.8vw, 0.92rem);
+      font-weight: 600;
+      letter-spacing: 0.34em;
+      color: rgba(185, 228, 255, 0.72);
+    }
+
+    .prompt-sub {
+      margin-top: 14px;
+      font-size: 0.78rem;
+      letter-spacing: 0.06em;
+      color: rgba(255, 255, 255, 0.54);
+    }
+
+    /* =========================================
+       左上：累計破壊カウント
+       ========================================= */
+    .stats-hud {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      z-index: 8;
+      pointer-events: none;
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(10, 16, 26, 0.58);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stats-label {
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: rgba(180, 220, 255, 0.65);
+    }
+
+    .stats-value {
+      font-size: 0.95rem;
+      font-weight: 800;
+      color: #e8f6ff;
+    }
+
+    /* =========================================
+       左上（下部）：コンボカウンター
+       ========================================= */
+    #comboHud {
+      position: fixed;
+      top: 64px;
+      left: 20px;
+      z-index: 8;
+      pointer-events: none;
+      opacity: 0;
+      transform: scale(0.9);
+      transform-origin: left center;
+      transition: opacity 0.35s ease, transform 0.1s cubic-bezier(0.22, 1, 0.36, 1);
+      font-variant-numeric: tabular-nums;
+    }
+
+    #comboHud.visible {
+      opacity: 1;
+    }
+
+    .combo-num {
+      font-size: clamp(2rem, 6vw, 3.4rem);
+      font-weight: 900;
+      line-height: 1;
+      letter-spacing: -0.02em;
+      color: #ffffff;
+      text-shadow: 0 0 20px rgba(100, 220, 255, 0.75), 0 4px 14px rgba(0, 0, 0, 0.5);
+    }
+
+    .combo-label {
+      font-size: 0.82rem;
+      font-weight: 800;
+      letter-spacing: 0.22em;
+      color: #7ee3ff;
+      margin-left: 4px;
+      text-shadow: 0 0 12px rgba(100, 220, 255, 0.6);
+    }
+
+    .crack-gauge {
+      margin-top: 6px;
+      display: none;
+      gap: 5px;
+    }
+
+    .crack-gauge.active {
+      display: flex;
+    }
+
+    .crack-pip {
+      width: 14px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.18);
+      transition: background 0.12s ease, box-shadow 0.12s ease;
+    }
+
+    .crack-pip.filled {
+      background: #7ee3ff;
+      box-shadow: 0 0 8px #7ee3ff;
+    }
+
+    /* =========================================
+       発動した割れ方パターンの控えめなバッジ表示
+       ========================================= */
+    #styleBadge {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-8px);
+      z-index: 8;
+      pointer-events: none;
+      padding: 6px 16px;
+      border-radius: 999px;
+      background: rgba(10, 16, 28, 0.65);
+      border: 1px solid rgba(150, 225, 255, 0.28);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      color: #dcf4ff;
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      opacity: 0;
+      transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      white-space: nowrap;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    #styleBadge.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* =========================================
+       下部中央：割れ方バリエーション切替バー
+       ========================================= */
+    .pattern-bar {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 6px;
+      max-width: calc(100vw - 24px);
+      border-radius: 999px;
+      background: rgba(10, 16, 26, 0.68);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+      cursor: default;
+    }
+
+    .pattern-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: rgba(215, 232, 248, 0.76);
+      padding: 7px 13px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      cursor: pointer;
+      transition: all 0.16s ease;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .pattern-btn:hover {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .pattern-btn.active {
+      color: #ffffff;
+      background: rgba(56, 165, 235, 0.28);
+      border-color: rgba(125, 220, 255, 0.65);
+      box-shadow: 0 0 14px rgba(90, 200, 255, 0.28);
+    }
+
+    .pattern-key {
+      font-size: 0.64rem;
+      opacity: 0.55;
+      font-weight: 600;
+    }
+
+    /* =========================================
+       右上のフローティングコントロール
+       ========================================= */
+    .controls {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 8px;
+      cursor: default;
+    }
+
+    .ctrl-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(12, 18, 30, 0.68);
+      color: rgba(240, 248, 255, 0.92);
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      transition: all 0.16s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+    }
+
+    .ctrl-btn:hover {
+      background: rgba(28, 46, 74, 0.86);
+      border-color: rgba(150, 220, 255, 0.55);
+      transform: translateY(-1px);
+    }
+
+    .ctrl-btn:active {
+      transform: translateY(0) scale(0.96);
+    }
+
+    .ctrl-btn.active {
+      border-color: rgba(120, 215, 255, 0.6);
+      background: rgba(24, 54, 88, 0.8);
+      color: #e0f5ff;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #5ce1ff;
+      box-shadow: 0 0 8px #5ce1ff;
+      transition: background 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .ctrl-btn.muted .dot {
+      background: #6b7280;
+      box-shadow: none;
+    }
+
+    @media (max-width: 640px) {
+      .stats-hud {
+        top: 12px;
+        left: 12px;
+        padding: 6px 11px;
+      }
+      #comboHud {
+        top: 54px;
+        left: 14px;
+      }
+      .controls {
+        top: 12px;
+        right: 12px;
+        gap: 6px;
+        max-width: 62vw;
+      }
+      .ctrl-btn {
+        padding: 7px 11px;
+        font-size: 0.72rem;
+      }
+      .prompt-card {
+        padding: 20px 26px;
+        margin: 0 16px;
+      }
+      #styleBadge {
+        top: 54px;
+        font-size: 0.68rem;
+        padding: 5px 12px;
+      }
+      .pattern-bar {
+        bottom: 12px;
+        border-radius: 18px;
+        padding: 5px;
+        gap: 4px;
+      }
+      .pattern-btn {
+        padding: 6px 9px;
+        font-size: 0.68rem;
+      }
+      .pattern-key {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- フルスクリーン描画キャンバス -->
+  <canvas id="shatterCanvas"></canvas>
+
+  <!-- 左上：累計破壊数 -->
+  <div class="stats-hud" aria-live="polite">
+    <span class="stats-label">TOTAL</span>
+    <span class="stats-value" id="totalCount">0</span>
+  </div>
+
+  <!-- 左上（下部）：コンボカウンター -->
+  <div id="comboHud" aria-live="polite">
+    <div>
+      <span class="combo-num" id="comboNum">0</span>
+      <span class="combo-label">HITS</span>
+    </div>
+    <div class="crack-gauge" id="crackGauge">
+      <span class="crack-pip"></span>
+      <span class="crack-pip"></span>
+      <span class="crack-pip"></span>
+      <span class="crack-pip"></span>
+    </div>
+  </div>
+
+  <!-- 発動した割れ方パターンの一時表示バッジ -->
+  <div id="styleBadge" aria-live="polite">RADIAL</div>
+
+  <!-- 中央の初回ガイド -->
+  <div id="centerPrompt">
+    <div class="prompt-card">
+      <div class="prompt-ja">クリック・連打で画面を破壊</div>
+      <div class="prompt-en">TAP / MASH TO SHATTER</div>
+      <div class="prompt-sub" id="modeHint">無限連打 × ランダム(MIX)：押すたびに多彩な割れ方で即粉砕（1〜6キーで切替）</div>
+    </div>
+  </div>
+
+  <!-- 右上コントロールパネル -->
+  <div class="controls" id="controlsPanel">
+    <button class="ctrl-btn active" id="modeToggleBtn" type="button" title="連打モードを切り替え">
+      無限連打 (Instant)
+    </button>
+    <button class="ctrl-btn" id="soundToggleBtn" type="button" title="効果音のON/OFF">
+      <span class="dot"></span>
+      <span id="soundLabel">音 ON</span>
+    </button>
+    <button class="ctrl-btn" id="clearBtn" type="button" title="破片をクリアしてリセット (R)">
+      リセット
+    </button>
+  </div>
+
+  <!-- 下部中央：割れ方バリエーション切替バー -->
+  <div class="pattern-bar" id="patternBar" role="tablist" aria-label="割れ方バリエーション">
+    <button class="pattern-btn active" data-pattern="mix" type="button"><span class="pattern-key">1</span>MIX</button>
+    <button class="pattern-btn" data-pattern="radial" type="button"><span class="pattern-key">2</span>クモの巣</button>
+    <button class="pattern-btn" data-pattern="slash" type="button"><span class="pattern-key">3</span>斬撃</button>
+    <button class="pattern-btn" data-pattern="tempered" type="button"><span class="pattern-key">4</span>強化ガラス</button>
+    <button class="pattern-btn" data-pattern="vortex" type="button"><span class="pattern-key">5</span>重力崩壊</button>
+    <button class="pattern-btn" data-pattern="seismic" type="button"><span class="pattern-key">6</span>大地震</button>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // =========================================================
+      // DOM要素の取得
+      // =========================================================
+      const canvas = document.getElementById('shatterCanvas');
+      const ctx = canvas.getContext('2d');
+      const centerPrompt = document.getElementById('centerPrompt');
+      const modeHint = document.getElementById('modeHint');
+      const patternBar = document.getElementById('patternBar');
+      const patternBtns = Array.from(patternBar.querySelectorAll('.pattern-btn'));
+      const styleBadge = document.getElementById('styleBadge');
+      const modeToggleBtn = document.getElementById('modeToggleBtn');
+      const soundToggleBtn = document.getElementById('soundToggleBtn');
+      const soundLabel = document.getElementById('soundLabel');
+      const clearBtn = document.getElementById('clearBtn');
+      const totalCountEl = document.getElementById('totalCount');
+      const comboHud = document.getElementById('comboHud');
+      const comboNumEl = document.getElementById('comboNum');
+      const crackGauge = document.getElementById('crackGauge');
+      const crackPips = Array.from(crackGauge.querySelectorAll('.crack-pip'));
+
+      // =========================================================
+      // パフォーマンス上限と状態管理
+      // =========================================================
+      const MAX_SHARDS = 560;
+      const MAX_PARTICLES = 950;
+      const MAX_SHOCKWAVES = 36;
+      const CRACKS_BEFORE_BURST = 4; // 4回ヒビを入れて5回目で大粉砕
+
+      const PATTERNS = ['radial', 'slash', 'tempered', 'vortex', 'seismic'];
+      const PATTERN_LABELS = {
+        radial: 'RADIAL — クモの巣粉砕',
+        slash: 'SLASH — 斬撃スラッシュ',
+        tempered: 'TEMPERED — 強化ガラス粉々',
+        vortex: 'VORTEX — 重力崩壊',
+        seismic: 'SEISMIC — 大地震クラッシュ'
+      };
+
+      let shatterMode = 'instant'; // 'instant' | 'crack'
+      let selectedPattern = 'mix'; // 'mix' | 'radial' | 'slash' | 'tempered' | 'vortex' | 'seismic'
+      let lastRandomPattern = null;
+      let soundEnabled = true;
+      let hasInteracted = false;
+
+      let width = Math.max(1, window.innerWidth);
+      let height = Math.max(1, window.innerHeight);
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      // カーソル位置（キーボード連打時の座標フォールバック用）
+      let lastPointerX = null;
+      let lastPointerY = null;
+
+      // コンボ＆統計
+      let totalShatters = 0;
+      let comboCount = 0;
+      let comboFadeTimer = null;
+      let badgeFadeTimer = null;
+
+      // エフェクト配列
+      let shards = [];          // 多角形ガラス破片
+      let particles = [];       // 微細ガラス片・スパーク・強化ガラス粒
+      let shockwaves = [];      // 衝撃波リング
+      let crackFlashes = [];    // 放射状の亀裂ライン
+      let slashLines = [];      // 斬撃スラッシュの閃光ライン
+      let seismicCracks = [];   // 大地震クラッシュの太い亀裂ライン
+      let temperedNets = [];    // 強化ガラスの細かい網目ライン
+      let vortexFields = [];    // 重力崩壊の吸い込み→爆発の視覚リング
+      let activeCracks = [];    // 「ヒビ連打」モードで蓄積する亀裂
+      let screenCracks = [];    // 画面一面に走るヒビ割れ
+      let impactGlows = [];     // 着弾点の局所グロー（全画面フラッシュではない）
+
+      // 画面シェイク（ホワイトフラッシュ演出は完全廃止）
+      let shakeIntensity = 0;
+      // 着弾点に向かってグッと寄る「パンチズーム」
+      let punch = 0;
+      let punchX = 0;
+      let punchY = 0;
+      let lastTime = 0;
+
+      // =========================================================
+      // 数値ガードユーティリティ
+      // =========================================================
+      function safeFinite(v, fallback = 0) {
+        return Number.isFinite(v) ? v : fallback;
+      }
+
+      function safeRadius(r) {
+        return Number.isFinite(r) && r > 0.001 ? r : 0.001;
+      }
+
+      // =========================================================
+      // Web Audio API ポリフォニック効果音（コンプレッサー付き・完全try/catch保護）
+      // =========================================================
+      let audioCtx = null;
+      let masterGain = null;
+      let sharedNoiseBuffer = null;
+
+      function ensureAudio() {
+        if (!soundEnabled) return null;
+        try {
+          if (!audioCtx) {
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            if (!AudioContextClass) return null;
+            audioCtx = new AudioContextClass();
+
+            const compressor = audioCtx.createDynamicsCompressor();
+            compressor.threshold.setValueAtTime(-16, audioCtx.currentTime);
+            compressor.knee.setValueAtTime(18, audioCtx.currentTime);
+            compressor.ratio.setValueAtTime(8, audioCtx.currentTime);
+            compressor.attack.setValueAtTime(0.002, audioCtx.currentTime);
+            compressor.release.setValueAtTime(0.12, audioCtx.currentTime);
+
+            masterGain = audioCtx.createGain();
+            masterGain.gain.setValueAtTime(0.85, audioCtx.currentTime);
+
+            masterGain.connect(compressor);
+            compressor.connect(audioCtx.destination);
+
+            const bufferSize = Math.max(1, Math.floor(audioCtx.sampleRate * 0.45));
+            sharedNoiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            const data = sharedNoiseBuffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+              data[i] = Math.random() * 2 - 1;
+            }
+          }
+          if (audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {});
+          }
+          return audioCtx;
+        } catch (_err) {
+          return null;
+        }
+      }
+
+      function getComboPitchFactor() {
+        const boost = Math.min(comboCount, 30) * 0.014;
+        const randomVar = (Math.random() - 0.5) * 0.08;
+        return Math.max(0.5, 1 + boost + randomVar);
+      }
+
+      function playCrackSound() {
+        try {
+          const ac = ensureAudio();
+          if (!ac || !masterGain || !sharedNoiseBuffer) return;
+          const now = ac.currentTime;
+          const pitch = getComboPitchFactor();
+
+          const noise = ac.createBufferSource();
+          noise.buffer = sharedNoiseBuffer;
+
+          const filter = ac.createBiquadFilter();
+          filter.type = 'bandpass';
+          filter.frequency.setValueAtTime(4200 * pitch, now);
+          filter.Q.setValueAtTime(2.8, now);
+
+          const gain = ac.createGain();
+          gain.gain.setValueAtTime(0.45, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+          noise.connect(filter);
+          filter.connect(gain);
+          gain.connect(masterGain);
+          noise.start(now);
+          noise.stop(now + 0.1);
+
+          for (let i = 0; i < 2; i++) {
+            const osc = ac.createOscillator();
+            const oscGain = ac.createGain();
+            const start = now + i * 0.012;
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime((3000 + Math.random() * 3200) * pitch, start);
+            oscGain.gain.setValueAtTime(0.14, start);
+            oscGain.gain.exponentialRampToValueAtTime(0.001, start + 0.045);
+            osc.connect(oscGain);
+            oscGain.connect(masterGain);
+            osc.start(start);
+            osc.stop(start + 0.055);
+          }
+        } catch (_err) {
+          // オーディオエラーは無視して描画を継続
+        }
+      }
+
+      // 打撃感のあるキック＋鋭いスナップ（全パターン共通）
+      function playPunchSound(isMegaBurst) {
+        try {
+          const ac = ensureAudio();
+          if (!ac || !masterGain || !sharedNoiseBuffer) return;
+          const now = ac.currentTime;
+
+          const kick = ac.createOscillator();
+          const kGain = ac.createGain();
+          kick.type = 'sine';
+          kick.frequency.setValueAtTime(isMegaBurst ? 170 : 150, now);
+          kick.frequency.exponentialRampToValueAtTime(42, now + 0.12);
+          kGain.gain.setValueAtTime(isMegaBurst ? 0.75 : 0.6, now);
+          kGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+          kick.connect(kGain);
+          kGain.connect(masterGain);
+          kick.start(now);
+          kick.stop(now + 0.18);
+
+          const snap = ac.createBufferSource();
+          snap.buffer = sharedNoiseBuffer;
+          const hp = ac.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.setValueAtTime(5200, now);
+          const sGain = ac.createGain();
+          sGain.gain.setValueAtTime(0.5, now);
+          sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+          snap.connect(hp);
+          hp.connect(sGain);
+          sGain.connect(masterGain);
+          snap.start(now);
+          snap.stop(now + 0.05);
+        } catch (_err) {
+          // 無視
+        }
+      }
+
+      function playShatterSound(pattern = 'radial', isMegaBurst = false) {
+        try {
+          const ac = ensureAudio();
+          if (!ac || !masterGain || !sharedNoiseBuffer) return;
+          const now = ac.currentTime;
+          const pitch = getComboPitchFactor();
+          const intensity = isMegaBurst ? 1.25 : 1.0;
+
+          if (pattern === 'slash') {
+            const sweep = ac.createOscillator();
+            const sweepGain = ac.createGain();
+            sweep.type = 'sawtooth';
+            sweep.frequency.setValueAtTime(3400 * pitch, now);
+            sweep.frequency.exponentialRampToValueAtTime(520 * pitch, now + 0.14);
+
+            const bp = ac.createBiquadFilter();
+            bp.type = 'bandpass';
+            bp.frequency.setValueAtTime(2800 * pitch, now);
+            bp.Q.setValueAtTime(4.5, now);
+
+            sweepGain.gain.setValueAtTime(0.32 * intensity, now);
+            sweepGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+            sweep.connect(bp);
+            bp.connect(sweepGain);
+            sweepGain.connect(masterGain);
+            sweep.start(now);
+            sweep.stop(now + 0.18);
+
+            const noise = ac.createBufferSource();
+            noise.buffer = sharedNoiseBuffer;
+            const hp = ac.createBiquadFilter();
+            hp.type = 'highpass';
+            hp.frequency.setValueAtTime(3200 * pitch, now);
+            const nGain = ac.createGain();
+            nGain.gain.setValueAtTime(0.55 * intensity, now);
+            nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+            noise.connect(hp);
+            hp.connect(nGain);
+            nGain.connect(masterGain);
+            noise.start(now);
+            noise.stop(now + 0.2);
+
+            for (let i = 0; i < 8; i++) {
+              const osc = ac.createOscillator();
+              const g = ac.createGain();
+              const start = now + 0.03 + Math.random() * 0.16;
+              osc.type = 'triangle';
+              osc.frequency.setValueAtTime((3200 + Math.random() * 5200) * pitch, start);
+              g.gain.setValueAtTime(0.09 * intensity, start);
+              g.gain.exponentialRampToValueAtTime(0.001, start + 0.07);
+              osc.connect(g);
+              g.connect(masterGain);
+              osc.start(start);
+              osc.stop(start + 0.08);
+            }
+            return;
+          }
+
+          if (pattern === 'tempered') {
+            const noise = ac.createBufferSource();
+            noise.buffer = sharedNoiseBuffer;
+            const hp = ac.createBiquadFilter();
+            hp.type = 'highpass';
+            hp.frequency.setValueAtTime(3800 * pitch, now);
+            const nGain = ac.createGain();
+            nGain.gain.setValueAtTime(0.42 * intensity, now);
+            nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+            noise.connect(hp);
+            hp.connect(nGain);
+            nGain.connect(masterGain);
+            noise.start(now);
+            noise.stop(now + 0.3);
+
+            const count = isMegaBurst ? 20 : 14;
+            for (let i = 0; i < count; i++) {
+              const delay = Math.random() * 0.34;
+              const start = now + delay;
+              const dur = 0.03 + Math.random() * 0.06;
+              const osc = ac.createOscillator();
+              const g = ac.createGain();
+              osc.type = 'sine';
+              osc.frequency.setValueAtTime((4500 + Math.random() * 6200) * pitch, start);
+              g.gain.setValueAtTime((0.085 * intensity) / (1 + delay * 2.5), start);
+              g.gain.exponentialRampToValueAtTime(0.0008, start + dur);
+              osc.connect(g);
+              g.connect(masterGain);
+              osc.start(start);
+              osc.stop(start + dur + 0.01);
+            }
+            return;
+          }
+
+          if (pattern === 'vortex') {
+            const suckOsc = ac.createOscillator();
+            const suckGain = ac.createGain();
+            suckOsc.type = 'sine';
+            suckOsc.frequency.setValueAtTime(520 * pitch, now);
+            suckOsc.frequency.exponentialRampToValueAtTime(85, now + 0.16);
+            suckGain.gain.setValueAtTime(0.06, now);
+            suckGain.gain.linearRampToValueAtTime(0.42 * intensity, now + 0.15);
+            suckGain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+            suckOsc.connect(suckGain);
+            suckGain.connect(masterGain);
+            suckOsc.start(now);
+            suckOsc.stop(now + 0.2);
+
+            const burstTime = now + 0.17;
+            const boom = ac.createOscillator();
+            const bGain = ac.createGain();
+            boom.type = 'sine';
+            boom.frequency.setValueAtTime(190, burstTime);
+            boom.frequency.exponentialRampToValueAtTime(32, burstTime + 0.22);
+            bGain.gain.setValueAtTime(0.6 * intensity, burstTime);
+            bGain.gain.exponentialRampToValueAtTime(0.001, burstTime + 0.24);
+            boom.connect(bGain);
+            bGain.connect(masterGain);
+            boom.start(burstTime);
+            boom.stop(burstTime + 0.26);
+
+            const noise = ac.createBufferSource();
+            noise.buffer = sharedNoiseBuffer;
+            const hp = ac.createBiquadFilter();
+            hp.type = 'highpass';
+            hp.frequency.setValueAtTime(2000 * pitch, burstTime);
+            const nGain = ac.createGain();
+            nGain.gain.setValueAtTime(0.55 * intensity, burstTime);
+            nGain.gain.exponentialRampToValueAtTime(0.001, burstTime + 0.24);
+            noise.connect(hp);
+            hp.connect(nGain);
+            nGain.connect(masterGain);
+            noise.start(burstTime);
+            noise.stop(burstTime + 0.26);
+
+            for (let i = 0; i < 10; i++) {
+              const start = burstTime + Math.random() * 0.2;
+              const osc = ac.createOscillator();
+              const g = ac.createGain();
+              osc.type = 'triangle';
+              osc.frequency.setValueAtTime((2600 + Math.random() * 5400) * pitch, start);
+              g.gain.setValueAtTime(0.1 * intensity, start);
+              g.gain.exponentialRampToValueAtTime(0.001, start + 0.08);
+              osc.connect(g);
+              g.connect(masterGain);
+              osc.start(start);
+              osc.stop(start + 0.09);
+            }
+            return;
+          }
+
+          if (pattern === 'seismic') {
+            const sub = ac.createOscillator();
+            const subGain = ac.createGain();
+            sub.type = 'triangle';
+            sub.frequency.setValueAtTime(110, now);
+            sub.frequency.exponentialRampToValueAtTime(24, now + 0.34);
+            subGain.gain.setValueAtTime(0.75 * intensity, now);
+            subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+            sub.connect(subGain);
+            subGain.connect(masterGain);
+            sub.start(now);
+            sub.stop(now + 0.4);
+
+            const rumble = ac.createBufferSource();
+            rumble.buffer = sharedNoiseBuffer;
+            const lp = ac.createBiquadFilter();
+            lp.type = 'lowpass';
+            lp.frequency.setValueAtTime(650, now);
+            lp.frequency.exponentialRampToValueAtTime(140, now + 0.35);
+            const rGain = ac.createGain();
+            rGain.gain.setValueAtTime(0.62 * intensity, now);
+            rGain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+            rumble.connect(lp);
+            lp.connect(rGain);
+            rGain.connect(masterGain);
+            rumble.start(now);
+            rumble.stop(now + 0.38);
+
+            for (let i = 0; i < 9; i++) {
+              const start = now + Math.random() * 0.24;
+              const osc = ac.createOscillator();
+              const g = ac.createGain();
+              osc.type = 'triangle';
+              osc.frequency.setValueAtTime((1200 + Math.random() * 2800) * pitch, start);
+              g.gain.setValueAtTime(0.11 * intensity, start);
+              g.gain.exponentialRampToValueAtTime(0.001, start + 0.11);
+              osc.connect(g);
+              g.connect(masterGain);
+              osc.start(start);
+              osc.stop(start + 0.12);
+            }
+            return;
+          }
+
+          // RADIAL（王道の硬質ガラス粉砕音）
+          const boomOsc = ac.createOscillator();
+          const boomGain = ac.createGain();
+          boomOsc.type = 'sine';
+          boomOsc.frequency.setValueAtTime((isMegaBurst ? 165 : 135) * (0.95 + Math.random() * 0.1), now);
+          boomOsc.frequency.exponentialRampToValueAtTime(34, now + 0.18);
+          boomGain.gain.setValueAtTime(0.5 * intensity, now);
+          boomGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+          boomOsc.connect(boomGain);
+          boomGain.connect(masterGain);
+          boomOsc.start(now);
+          boomOsc.stop(now + 0.22);
+
+          const noise = ac.createBufferSource();
+          noise.buffer = sharedNoiseBuffer;
+
+          const hpFilter = ac.createBiquadFilter();
+          hpFilter.type = 'highpass';
+          hpFilter.frequency.setValueAtTime(1900 * pitch, now);
+
+          const noiseGain = ac.createGain();
+          noiseGain.gain.setValueAtTime(0.58 * intensity, now);
+          noiseGain.gain.exponentialRampToValueAtTime(0.001, now + (isMegaBurst ? 0.3 : 0.22));
+
+          noise.connect(hpFilter);
+          hpFilter.connect(noiseGain);
+          noiseGain.connect(masterGain);
+          noise.start(now);
+          noise.stop(now + (isMegaBurst ? 0.32 : 0.24));
+
+          const tinkleCount = isMegaBurst ? 16 : 10;
+          for (let i = 0; i < tinkleCount; i++) {
+            const delay = Math.random() * (isMegaBurst ? 0.3 : 0.22);
+            const start = now + delay;
+            const duration = 0.04 + Math.random() * 0.09;
+
+            const osc = ac.createOscillator();
+            const oscGain = ac.createGain();
+            osc.type = Math.random() > 0.45 ? 'sine' : 'triangle';
+
+            const freq = (2400 + Math.random() * 6000) * pitch;
+            osc.frequency.setValueAtTime(freq, start);
+            osc.frequency.exponentialRampToValueAtTime(freq * (0.95 + Math.random() * 0.06), start + duration);
+
+            const peakGain = (0.11 * intensity) / (1 + delay * 3);
+            oscGain.gain.setValueAtTime(peakGain, start);
+            oscGain.gain.exponentialRampToValueAtTime(0.0008, start + duration);
+
+            osc.connect(oscGain);
+            oscGain.connect(masterGain);
+            osc.start(start);
+            osc.stop(start + duration + 0.01);
+          }
+        } catch (_err) {
+          // オーディオエラーは無視して描画を継続
+        }
+      }
+
+      // =========================================================
+      // キャンバスリサイズ処理
+      // =========================================================
+      function resizeCanvas() {
+        width = Math.max(1, window.innerWidth);
+        height = Math.max(1, window.innerHeight);
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      // =========================================================
+      // コンボ＆UI更新
+      // =========================================================
+      function incrementCombo(countAsShatter) {
+        comboCount++;
+        if (countAsShatter) {
+          totalShatters++;
+          totalCountEl.textContent = totalShatters.toLocaleString();
+        }
+
+        comboNumEl.textContent = comboCount;
+        comboHud.classList.add('visible');
+
+        const scale = Math.min(1.38, 1.04 + comboCount * 0.012);
+        comboHud.style.transform = `scale(${scale.toFixed(3)})`;
+        requestAnimationFrame(() => {
+          comboHud.style.transform = `scale(${Math.max(1, scale - 0.06).toFixed(3)})`;
+        });
+
+        clearTimeout(comboFadeTimer);
+        comboFadeTimer = setTimeout(() => {
+          comboHud.classList.remove('visible');
+          comboCount = 0;
+        }, 1450);
+      }
+
+      function updateCrackGaugeUI() {
+        const isCrackMode = shatterMode === 'crack';
+        crackGauge.classList.toggle('active', isCrackMode);
+        if (!isCrackMode) return;
+        for (let i = 0; i < crackPips.length; i++) {
+          crackPips[i].classList.toggle('filled', i < activeCracks.length);
+        }
+      }
+
+      function showStyleBadge(pattern) {
+        styleBadge.textContent = PATTERN_LABELS[pattern] || pattern.toUpperCase();
+        styleBadge.classList.add('visible');
+        clearTimeout(badgeFadeTimer);
+        badgeFadeTimer = setTimeout(() => {
+          styleBadge.classList.remove('visible');
+        }, 950);
+      }
+
+      function resolvePattern() {
+        if (selectedPattern !== 'mix') return selectedPattern;
+        const candidates = PATTERNS.filter(p => p !== lastRandomPattern);
+        const picked = candidates[Math.floor(Math.random() * candidates.length)];
+        lastRandomPattern = picked;
+        return picked;
+      }
+
+      function trimPools() {
+        if (shards.length > MAX_SHARDS) {
+          shards.splice(0, shards.length - MAX_SHARDS);
+        }
+        if (particles.length > MAX_PARTICLES) {
+          particles.splice(0, particles.length - MAX_PARTICLES);
+        }
+        if (shockwaves.length > MAX_SHOCKWAVES) {
+          shockwaves.splice(0, shockwaves.length - MAX_SHOCKWAVES);
+        }
+      }
+
+      function pushShockwave(x, y, radius, maxRadius, alpha, lineWidth) {
+        shockwaves.push({
+          x: safeFinite(x, width * 0.5),
+          y: safeFinite(y, height * 0.5),
+          radius: safeRadius(radius),
+          maxRadius: safeRadius(maxRadius),
+          alpha: Math.max(0.05, Math.min(1, safeFinite(alpha, 0.8))),
+          lineWidth: Math.max(1, safeFinite(lineWidth, 4))
+        });
+        trimPools();
+      }
+
+      // =========================================================
+      // 破片生成ヘルパー
+      // =========================================================
+      function pushShard(points, ox, oy, maxDist, isMegaBurst, extra = {}) {
+        if (!points || points.length < 3) return;
+        let cx = 0;
+        let cy = 0;
+        for (const p of points) {
+          cx += p.x;
+          cy += p.y;
+        }
+        cx /= points.length;
+        cy /= points.length;
+
+        const localPoints = points.map(p => ({ x: p.x - cx, y: p.y - cy }));
+        const dx = cx - ox;
+        const dy = cy - oy;
+        const dist = Math.max(10, Math.hypot(dx, dy));
+        const normDist = Math.min(1, dist / Math.max(1, maxDist));
+
+        const comboBoost = 1 + Math.min(comboCount, 25) * 0.015;
+        const basePower = (isMegaBurst ? 900 : 720) + Math.random() * 620;
+        const impulse = (1.18 - normDist * 0.72) * basePower * comboBoost;
+
+        shards.push({
+          x: cx,
+          y: cy,
+          points: localPoints,
+          vx: extra.vx !== undefined ? extra.vx : (dx / dist) * impulse + (Math.random() - 0.5) * 200,
+          vy: extra.vy !== undefined ? extra.vy : (dy / dist) * impulse - (110 + Math.random() * 210),
+          gravity: extra.gravity !== undefined ? extra.gravity : 1450 + Math.random() * 550,
+          angle: 0,
+          vAngle: extra.vAngle !== undefined ? extra.vAngle : (Math.random() - 0.5) * 13,
+          rot3D: Math.random() * Math.PI * 2,
+          vRot3D: extra.vRot3D !== undefined ? extra.vRot3D : (Math.random() > 0.5 ? 1 : -1) * (4 + Math.random() * 8),
+          tintAlpha: extra.tintAlpha !== undefined ? extra.tintAlpha : 0.09 + Math.random() * 0.14,
+          highlightPhase: Math.random() * Math.PI * 2,
+          life: 1,
+          decay: extra.decay !== undefined ? extra.decay : 0.34 + Math.random() * 0.25,
+          vortex: extra.vortex || null,
+          hue: extra.hue !== undefined ? extra.hue : 190 + Math.random() * 18
+        });
+      }
+
+      // =========================================================
+      // 1. クモの巣粉砕（RADIAL）
+      // =========================================================
+      function spawnRadialShatter(ox, oy, isMegaBurst = false) {
+        const maxDist = Math.max(120, Math.hypot(
+          Math.max(ox, width - ox),
+          Math.max(oy, height - oy)
+        ) * (isMegaBurst ? 1.12 : 0.9));
+
+        const numRays = isMegaBurst ? 20 : 16;
+        const ringRatios = isMegaBurst
+          ? [0.07, 0.18, 0.34, 0.54, 0.80, 1.10]
+          : [0.08, 0.22, 0.42, 0.66, 0.95];
+
+        const angles = [];
+        const baseStep = (Math.PI * 2) / numRays;
+        for (let i = 0; i < numRays; i++) {
+          angles.push(i * baseStep + (Math.random() - 0.5) * baseStep * 0.5);
+        }
+
+        const rings = [];
+        for (let r = 0; r < ringRatios.length; r++) {
+          const ringPoints = [];
+          const baseRadius = maxDist * ringRatios[r];
+          for (let i = 0; i < numRays; i++) {
+            const rJitter = baseRadius * (0.76 + Math.random() * 0.46);
+            const aJitter = angles[i] + (Math.random() - 0.5) * 0.16;
+            ringPoints.push({
+              x: ox + Math.cos(aJitter) * rJitter,
+              y: oy + Math.sin(aJitter) * rJitter
+            });
+          }
+          rings.push(ringPoints);
+        }
+
+        crackFlashes.push({ ox, oy, rings, life: 1 });
+
+        for (let i = 0; i < numRays; i++) {
+          const next = (i + 1) % numRays;
+          pushShard([{ x: ox, y: oy }, rings[0][i], rings[0][next]], ox, oy, maxDist, isMegaBurst);
+        }
+
+        for (let r = 0; r < rings.length - 1; r++) {
+          for (let i = 0; i < numRays; i++) {
+            const next = (i + 1) % numRays;
+            const p1 = rings[r][i];
+            const p2 = rings[r][next];
+            const p3 = rings[r + 1][next];
+            const p4 = rings[r + 1][i];
+
+            if (Math.random() < 0.38) {
+              pushShard([p1, p2, p3], ox, oy, maxDist, isMegaBurst);
+              pushShard([p1, p3, p4], ox, oy, maxDist, isMegaBurst);
+            } else {
+              pushShard([p1, p2, p3, p4], ox, oy, maxDist, isMegaBurst);
+            }
+          }
+        }
+        trimPools();
+      }
+
+      // =========================================================
+      // 2. 斬撃スラッシュ（SLASH）
+      // =========================================================
+      function spawnSlashShatter(ox, oy, isMegaBurst = false) {
+        const angle = (Math.random() - 0.5) * Math.PI * 0.85 + (Math.random() < 0.5 ? 0 : Math.PI);
+        const dirX = Math.cos(angle);
+        const dirY = Math.sin(angle);
+        const normX = -dirY;
+        const normY = dirX;
+        const span = Math.hypot(width, height) * 1.1;
+
+        const x1 = ox - dirX * span;
+        const y1 = oy - dirY * span;
+        const x2 = ox + dirX * span;
+        const y2 = oy + dirY * span;
+
+        slashLines.push({ x1, y1, x2, y2, life: 1, width: isMegaBurst ? 10 : 6.5 });
+
+        const slices = isMegaBurst ? 12 : 9;
+        const bandLen = span * 0.92;
+        for (const side of [-1, 1]) {
+          for (let i = 0; i < slices; i++) {
+            const t0 = -0.5 + (i / slices);
+            const t1 = -0.5 + ((i + 1) / slices);
+            const d0 = t0 * bandLen;
+            const d1 = t1 * bandLen;
+            const depth = (120 + Math.random() * 230) * side;
+
+            const p1 = { x: ox + dirX * d0, y: oy + dirY * d0 };
+            const p2 = { x: ox + dirX * d1, y: oy + dirY * d1 };
+            const p3 = { x: p2.x + normX * depth + (Math.random() - 0.5) * 48, y: p2.y + normY * depth + (Math.random() - 0.5) * 48 };
+            const p4 = { x: p1.x + normX * depth + (Math.random() - 0.5) * 48, y: p1.y + normY * depth + (Math.random() - 0.5) * 48 };
+
+            const slideSpeed = (220 + Math.random() * 230) * side;
+            const splitSpeed = (90 + Math.random() * 140) * side;
+            pushShard([p1, p2, p3, p4], ox, oy, span, isMegaBurst, {
+              vx: dirX * slideSpeed + normX * splitSpeed,
+              vy: dirY * slideSpeed + normY * splitSpeed - 60,
+              gravity: 1300 + Math.random() * 450,
+              vAngle: side * (1.5 + Math.random() * 3.5),
+              vRot3D: side * (2 + Math.random() * 4),
+              tintAlpha: 0.14 + Math.random() * 0.12
+            });
+          }
+        }
+
+        const sparkCount = isMegaBurst ? 120 : 80;
+        for (let i = 0; i < sparkCount; i++) {
+          const along = (Math.random() - 0.5) * Math.hypot(width, height) * 0.85;
+          const px = ox + dirX * along;
+          const py = oy + dirY * along;
+          const side = Math.random() < 0.5 ? -1 : 1;
+          const speed = 120 + Math.random() * 500;
+          particles.push({
+            x: px,
+            y: py,
+            vx: dirX * (Math.random() - 0.5) * 400 + normX * side * speed,
+            vy: dirY * (Math.random() - 0.5) * 400 + normY * side * speed - 80,
+            gravity: 950 + Math.random() * 500,
+            size: 1.5 + Math.random() * 3.8,
+            rot: Math.random() * Math.PI * 2,
+            vRot: (Math.random() - 0.5) * 20,
+            life: 1,
+            decay: 0.9 + Math.random() * 0.9,
+            isGlint: Math.random() < 0.65,
+            shape: 'shard'
+          });
+        }
+        trimPools();
+      }
+
+      // =========================================================
+      // 3. 強化ガラス粉々（TEMPERED）
+      // =========================================================
+      function spawnTemperedShatter(ox, oy, isMegaBurst = false) {
+        temperedNets.push({ ox, oy, life: 1 });
+
+        const crystalCount = isMegaBurst ? 240 : 170;
+        for (let i = 0; i < crystalCount; i++) {
+          const px = Math.random() * width;
+          const py = Math.random() * height;
+          const dx = px - ox;
+          const dy = py - oy;
+          const dist = Math.max(20, Math.hypot(dx, dy));
+          const push = Math.max(0, 1 - dist / (Math.max(width, height) * 0.7)) * 260;
+
+          particles.push({
+            x: px,
+            y: py,
+            vx: (dx / dist) * push + (Math.random() - 0.5) * 90,
+            vy: (dy / dist) * push * 0.6 - Math.random() * 140,
+            gravity: 950 + Math.random() * 700,
+            size: 3.2 + Math.random() * 5.0,
+            rot: Math.random() * Math.PI * 2,
+            vRot: (Math.random() - 0.5) * 16,
+            life: 1,
+            decay: 0.36 + Math.random() * 0.32,
+            isGlint: Math.random() < 0.55,
+            shape: 'diamond'
+          });
+        }
+        trimPools();
+      }
+
+      // =========================================================
+      // 4. 重力崩壊（VORTEX）
+      // =========================================================
+      function spawnVortexShatter(ox, oy, isMegaBurst = false) {
+        vortexFields.push({ x: ox, y: oy, age: 0, maxAge: 0.42, burstDone: false });
+
+        const count = isMegaBurst ? 80 : 56;
+        const maxR = Math.max(120, Math.min(width, height) * (isMegaBurst ? 0.6 : 0.46));
+
+        for (let i = 0; i < count; i++) {
+          const a = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+          const r = 45 + Math.random() * maxR;
+          const cx = ox + Math.cos(a) * r;
+          const cy = oy + Math.sin(a) * r;
+          const sz = 16 + Math.random() * 32;
+
+          const pts = [];
+          const verts = 3 + Math.floor(Math.random() * 2);
+          for (let v = 0; v < verts; v++) {
+            const va = (v / verts) * Math.PI * 2 + Math.random() * 0.5;
+            pts.push({
+              x: cx + Math.cos(va) * sz * (0.6 + Math.random() * 0.6),
+              y: cy + Math.sin(va) * sz * (0.6 + Math.random() * 0.6)
+            });
+          }
+
+          pushShard(pts, ox, oy, maxR, isMegaBurst, {
+            vx: 0,
+            vy: 0,
+            gravity: 1350 + Math.random() * 450,
+            vAngle: (Math.random() - 0.5) * 16,
+            vortex: {
+              ox,
+              oy,
+              phase: 'implode',
+              timer: 0.17 + Math.random() * 0.03,
+              swirlDir: 1
+            }
+          });
+        }
+        trimPools();
+      }
+
+      // =========================================================
+      // 5. 大地震クラッシュ（SEISMIC）
+      // =========================================================
+      function spawnSeismicShatter(ox, oy, isMegaBurst = false) {
+        const mainLines = [];
+        const lineCount = isMegaBurst ? 5 : 4;
+        for (let l = 0; l < lineCount; l++) {
+          const isHorizontal = l % 2 === 0;
+          const pts = [];
+          const steps = 8;
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
+            if (isHorizontal) {
+              pts.push({
+                x: t * width,
+                y: oy + (Math.random() - 0.5) * 140 + (l - 1) * 90
+              });
+            } else {
+              pts.push({
+                x: ox + (Math.random() - 0.5) * 140 + (l - 1.5) * 110,
+                y: t * height
+              });
+            }
+          }
+          mainLines.push(pts);
+        }
+        seismicCracks.push({ lines: mainLines, life: 1 });
+
+        const cols = isMegaBurst ? 9 : 7;
+        const rows = isMegaBurst ? 5 : 4;
+        const cellW = width / cols;
+        const cellH = height / rows;
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const x0 = c * cellW;
+            const y0 = r * cellH;
+            const x1 = x0 + cellW;
+            const y1 = y0 + cellH;
+            const jx = (Math.random() - 0.5) * cellW * 0.25;
+            const jy = (Math.random() - 0.5) * cellH * 0.25;
+
+            const p1 = { x: x0, y: y0 };
+            const p2 = { x: x1 + jx, y: y0 };
+            const p3 = { x: x1, y: y1 + jy };
+            const p4 = { x: x0 + jx, y: y1 };
+
+            const cx = (x0 + x1) * 0.5;
+            const cy = (y0 + y1) * 0.5;
+            const dx = cx - ox;
+            const dy = cy - oy;
+            const dist = Math.max(40, Math.hypot(dx, dy));
+
+            pushShard([p1, p2, p3, p4], ox, oy, width, isMegaBurst, {
+              vx: (dx / dist) * (120 + Math.random() * 140) + (Math.random() - 0.5) * 80,
+              vy: (dy / dist) * 80 - (40 + Math.random() * 110),
+              gravity: 2400 + Math.random() * 750,
+              vAngle: (Math.random() - 0.5) * 4.5,
+              vRot3D: (Math.random() - 0.5) * 3.5,
+              tintAlpha: 0.14 + Math.random() * 0.14,
+              decay: 0.28 + Math.random() * 0.16
+            });
+          }
+        }
+        trimPools();
+      }
+
+      // =========================================================
+      // スパーク＆微細ガラスダスト生成
+      // =========================================================
+      function spawnParticles(ox, oy, count) {
+        for (let i = 0; i < count; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = 140 + Math.random() * 880;
+          particles.push({
+            x: ox + (Math.random() - 0.5) * 18,
+            y: oy + (Math.random() - 0.5) * 18,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed - Math.random() * 190,
+            gravity: 1000 + Math.random() * 600,
+            size: 1.2 + Math.random() * 4.0,
+            rot: Math.random() * Math.PI * 2,
+            vRot: (Math.random() - 0.5) * 18,
+            life: 1,
+            decay: 0.85 + Math.random() * 1.1,
+            isGlint: Math.random() < 0.42,
+            shape: 'shard'
+          });
+        }
+        trimPools();
+      }
+
+      // =========================================================
+      // 派手さ追加：放射ストリーク火花・二重衝撃波・着弾グロー
+      // =========================================================
+      function spawnBurstFX(x, y, isMegaBurst) {
+        // 画面一面に走るヒビ割れ＋ヒビに沿ってこぼれるきらめき
+        const net = buildScreenCrack(x, y, isMegaBurst);
+        const segs = net.segs;
+        if (segs.length === 0) return;
+        const n = isMegaBurst ? 170 : 120;
+        for (let i = 0; i < n; i++) {
+          const seg = segs[Math.floor(Math.random() * segs.length)];
+          particles.push({
+            x: seg.x2,
+            y: seg.y2,
+            vx: (Math.random() - 0.5) * 260,
+            vy: -60 - Math.random() * 220,
+            gravity: 1100 + Math.random() * 600,
+            drag: 0.3,
+            size: 1 + Math.random() * 1.8,
+            rot: 0, vRot: 0,
+            life: 1,
+            decay: 0.8 + Math.random() * 0.9,
+            isGlint: true,
+            shape: 'streak',
+            bounced: false,
+            delay: seg.d / CRACK_SPEED + Math.random() * 0.08,
+            hue: net.hues[seg.b % 6]
+          });
+        }
+        trimPools();
+      }
+
+      // =========================================================
+      // 画面全体のヒビ割れネットワーク生成
+      // 着弾点から画面の端までギザギザの亀裂が走り、枝分かれし、
+      // 同心円状の横ヒビでつながる。亀裂は高速で伸びていく。
+      // =========================================================
+      const CRACK_SPEED = 3800; // px/秒：ヒビが伸びる速さ
+
+      function buildScreenCrack(ox, oy, isMegaBurst) {
+        const segs = [];
+        const diag = Math.hypot(width, height);
+        const inBounds = (x, y) => x > -40 && x < width + 40 && y > -40 && y < height + 40;
+
+        function walk(x, y, ang, d, maxLen, depth, bucket, store) {
+          let len = 0;
+          while (len < maxLen && inBounds(x, y) && segs.length < 1600) {
+            const step = 24 + Math.random() * 40;
+            ang += (Math.random() - 0.5) * 0.55;
+            const nx = x + Math.cos(ang) * step;
+            const ny = y + Math.sin(ang) * step;
+            segs.push({ x1: x, y1: y, x2: nx, y2: ny, d, b: bucket + (depth > 0 ? 6 : 0) });
+            if (store) store.push({ x: nx, y: ny, d: d + step });
+            x = nx;
+            y = ny;
+            d += step;
+            len += step;
+            if (depth < 2 && Math.random() < (depth === 0 ? 0.13 : 0.07)) {
+              const side = Math.random() < 0.5 ? -1 : 1;
+              walk(x, y, ang + side * (0.35 + Math.random() * 0.6), d,
+                (depth === 0 ? diag * 0.5 : diag * 0.2) * (0.4 + Math.random() * 0.6),
+                depth + 1, bucket, null);
+            }
+          }
+        }
+
+        const rayCount = isMegaBurst ? 16 : 12;
+        const rays = [];
+        for (let i = 0; i < rayCount; i++) {
+          const a = (i / rayCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+          const pts = [{ x: ox, y: oy, d: 0 }];
+          walk(ox, oy, a, 0, diag * 1.5, 0, i % 6, pts);
+          rays.push(pts);
+        }
+
+        // 隣り合う放射ヒビを結ぶ同心円状の横ヒビ（画面の端まで）
+        const pointAt = (ray, R) => {
+          for (const p of ray) {
+            if (Math.hypot(p.x - ox, p.y - oy) >= R) return p;
+          }
+          return null;
+        };
+        for (let R = 45; R < diag; R *= 1.5 + Math.random() * 0.3) {
+          for (let i = 0; i < rays.length; i++) {
+            if (Math.random() < 0.22) continue;
+            const a = pointAt(rays[i], R);
+            const b = pointAt(rays[(i + 1) % rays.length], R);
+            if (!a || !b) continue;
+            const mx = (a.x + b.x) / 2 + (Math.random() - 0.5) * R * 0.12;
+            const my = (a.y + b.y) / 2 + (Math.random() - 0.5) * R * 0.12;
+            const d = Math.max(a.d, b.d);
+            segs.push({ x1: a.x, y1: a.y, x2: mx, y2: my, d, b: (i % 6) + 6 });
+            segs.push({ x1: mx, y1: my, x2: b.x, y2: b.y, d, b: (i % 6) + 6 });
+          }
+        }
+
+        // 色：青白いガラス系のみ
+        const h = 188 + Math.random() * 14;
+        const hues = [h, h + 6, h - 6, h + 12, h - 3, h + 3];
+        const net = { segs, hues, age: 0 };
+        screenCracks.push(net);
+        if (screenCracks.length > 5) screenCracks.shift();
+        return net;
+      }
+
+      function drawScreenCracks(dt) {
+        for (let i = screenCracks.length - 1; i >= 0; i--) {
+          const sc = screenCracks[i];
+          sc.age += dt;
+          const front = sc.age * CRACK_SPEED;
+          const fade = sc.age < 0.5 ? 1 : 1 - (sc.age - 0.5) / 0.75;
+          if (fade <= 0) {
+            screenCracks.splice(i, 1);
+            continue;
+          }
+
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+
+          // 亀裂の影（ガラスの奥行き）
+          ctx.strokeStyle = `rgba(0, 10, 22, ${(0.5 * fade).toFixed(3)})`;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          for (const s of sc.segs) {
+            if (s.d > front) continue;
+            ctx.moveTo(s.x1 + 1, s.y1 + 1);
+            ctx.lineTo(s.x2 + 1, s.y2 + 1);
+          }
+          ctx.stroke();
+
+          // 光る亀裂（太さ2段階×6色）
+          ctx.globalCompositeOperation = 'lighter';
+          for (let b = 0; b < 12; b++) {
+            const hue = sc.hues[b % 6].toFixed(0);
+            const thin = b >= 6;
+            ctx.beginPath();
+            let any = false;
+            for (const s of sc.segs) {
+              if (s.b !== b || s.d > front) continue;
+              ctx.moveTo(s.x1, s.y1);
+              ctx.lineTo(s.x2, s.y2);
+              any = true;
+            }
+            if (!any) continue;
+            ctx.strokeStyle = `hsla(${hue}, 100%, 60%, ${(0.3 * fade).toFixed(3)})`;
+            ctx.lineWidth = thin ? 4 : 7;
+            ctx.stroke();
+            ctx.strokeStyle = `hsla(${hue}, 100%, 86%, ${(0.9 * fade).toFixed(3)})`;
+            ctx.lineWidth = thin ? 0.9 : 1.6;
+            ctx.stroke();
+          }
+
+          // 伸びていく亀裂の先端を白く光らせる
+          if (front < Math.hypot(width, height) * 1.6) {
+            ctx.beginPath();
+            for (const s of sc.segs) {
+              if (s.d > front || s.d < front - 240) continue;
+              ctx.moveTo(s.x1, s.y1);
+              ctx.lineTo(s.x2, s.y2);
+            }
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+            ctx.lineWidth = 2.4;
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+
+      // =========================================================
+      // 「ヒビ連打」モード用：蜘蛛の巣状クラック生成
+      // =========================================================
+      function addSpiderwebCrack(ox, oy) {
+        const rays = [];
+        const rayCount = 8 + Math.floor(Math.random() * 6);
+        const maxRadius = Math.max(80, Math.min(width, height) * (0.24 + Math.random() * 0.16));
+
+        for (let i = 0; i < rayCount; i++) {
+          const baseAngle = (i / rayCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+          const segments = [{ x: ox, y: oy }];
+          let currX = ox;
+          let currY = oy;
+          const steps = 4 + Math.floor(Math.random() * 3);
+          const stepLen = (maxRadius * (0.55 + Math.random() * 0.6)) / steps;
+
+          for (let s = 1; s <= steps; s++) {
+            const jitterAngle = baseAngle + (Math.random() - 0.5) * 0.3;
+            currX += Math.cos(jitterAngle) * stepLen;
+            currY += Math.sin(jitterAngle) * stepLen;
+            segments.push({ x: currX, y: currY });
+          }
+          rays.push(segments);
+        }
+
+        const webs = [];
+        for (let ring = 1; ring <= 3; ring++) {
+          for (let i = 0; i < rays.length; i++) {
+            const next = (i + 1) % rays.length;
+            if (rays[i][ring] && rays[next][ring] && Math.random() < 0.72) {
+              webs.push([rays[i][ring], rays[next][ring]]);
+            }
+          }
+        }
+
+        activeCracks.push({ ox, oy, rays, webs });
+      }
+
+      // =========================================================
+      // クリック・タップ時のメイン処理（クールダウンなし無限連打）
+      // =========================================================
+      function executePatternShatter(x, y, pattern, isMegaBurst) {
+        const comboIntensity = Math.min(1, comboCount / 25);
+
+        if (pattern === 'radial') {
+          spawnRadialShatter(x, y, isMegaBurst);
+          spawnParticles(x, y, isMegaBurst ? 72 : 42);
+          pushShockwave(
+            x, y, 8,
+            Math.max(width, height) * (isMegaBurst ? 0.88 : 0.56 + comboIntensity * 0.24),
+            0.88 + comboIntensity * 0.12,
+            isMegaBurst ? 8 : 5 + comboIntensity * 3
+          );
+          shakeIntensity = Math.min(30, shakeIntensity + (isMegaBurst ? 18 : 11));
+        } else if (pattern === 'slash') {
+          spawnSlashShatter(x, y, isMegaBurst);
+          shakeIntensity = Math.min(26, shakeIntensity + (isMegaBurst ? 15 : 9));
+        } else if (pattern === 'tempered') {
+          spawnTemperedShatter(x, y, isMegaBurst);
+          pushShockwave(x, y, 6, Math.max(width, height) * 0.7, 0.65, 3);
+          shakeIntensity = Math.min(20, shakeIntensity + (isMegaBurst ? 11 : 6));
+        } else if (pattern === 'vortex') {
+          spawnVortexShatter(x, y, isMegaBurst);
+          spawnParticles(x, y, isMegaBurst ? 45 : 28);
+          shakeIntensity = Math.min(28, shakeIntensity + 9);
+        } else if (pattern === 'seismic') {
+          spawnSeismicShatter(x, y, isMegaBurst);
+          spawnParticles(x, y, isMegaBurst ? 65 : 38);
+          shakeIntensity = Math.min(42, shakeIntensity + (isMegaBurst ? 28 : 22));
+        }
+
+        spawnBurstFX(x, y, isMegaBurst);
+        punch = Math.min(0.09, punch + (isMegaBurst ? 0.06 : 0.035));
+        punchX = x;
+        punchY = y;
+        playPunchSound(isMegaBurst);
+        shakeIntensity = Math.min(52, shakeIntensity * 1.4);
+
+        incrementCombo(true);
+        showStyleBadge(pattern);
+        playShatterSound(pattern, isMegaBurst);
+      }
+
+      function triggerImpact(x, y) {
+        const ix = safeFinite(x, width * 0.5);
+        const iy = safeFinite(y, height * 0.5);
+
+        if (!hasInteracted) {
+          hasInteracted = true;
+          centerPrompt.classList.add('hidden');
+        }
+
+        const comboIntensity = Math.min(1, comboCount / 25);
+
+        if (shatterMode === 'crack') {
+          // 4回ヒビを刻み、5回目で蓄積したヒビごと大粉砕
+          if (activeCracks.length < CRACKS_BEFORE_BURST) {
+            addSpiderwebCrack(ix, iy);
+            spawnParticles(ix, iy, 22);
+            pushShockwave(ix, iy, 4, 150 + comboIntensity * 80, 0.72, 3.5);
+            shakeIntensity = Math.min(26, shakeIntensity + 7);
+            incrementCombo(false);
+            updateCrackGaugeUI();
+            playCrackSound();
+            return;
+          }
+
+          activeCracks = [];
+          updateCrackGaugeUI();
+          const pattern = resolvePattern();
+          executePatternShatter(ix, iy, pattern, true);
+          return;
+        }
+
+        // 無限連打 (Instant) モード
+        const pattern = resolvePattern();
+        executePatternShatter(ix, iy, pattern, false);
+      }
+
+      // =========================================================
+      // 背景のダークガラス質感描画（フラッシュなし）
+      // =========================================================
+      function drawGlassBackdrop() {
+        ctx.save();
+        const diagGrad = ctx.createLinearGradient(0, 0, width, height);
+        diagGrad.addColorStop(0, 'rgba(180, 225, 255, 0.055)');
+        diagGrad.addColorStop(0.35, 'rgba(255, 255, 255, 0.015)');
+        diagGrad.addColorStop(0.65, 'rgba(120, 200, 255, 0.03)');
+        diagGrad.addColorStop(1, 'rgba(255, 255, 255, 0.04)');
+        ctx.fillStyle = diagGrad;
+        ctx.fillRect(0, 0, width, height);
+
+        // 控えめな斜め光沢ライン
+        ctx.strokeStyle = 'rgba(200, 235, 255, 0.045)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(width * 0.14, 0);
+        ctx.lineTo(0, height * 0.24);
+        ctx.moveTo(width * 0.88, height);
+        ctx.lineTo(width, height * 0.78);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // =========================================================
+      // 蓄積ヒビの描画（「ヒビ連打」モード用）
+      // =========================================================
+      function drawActiveCracks() {
+        if (activeCracks.length === 0) return;
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        for (const crack of activeCracks) {
+          // 亀裂の影
+          ctx.strokeStyle = 'rgba(0, 12, 24, 0.55)';
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          for (const ray of crack.rays) {
+            ctx.moveTo(ray[0].x + 1, ray[0].y + 1);
+            for (let i = 1; i < ray.length; i++) {
+              ctx.lineTo(ray[i].x + 1, ray[i].y + 1);
+            }
+          }
+          ctx.stroke();
+
+          // 鋭い白い亀裂線
+          ctx.strokeStyle = 'rgba(225, 248, 255, 0.9)';
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          for (const ray of crack.rays) {
+            ctx.moveTo(ray[0].x, ray[0].y);
+            for (let i = 1; i < ray.length; i++) {
+              ctx.lineTo(ray[i].x, ray[i].y);
+            }
+          }
+          for (const web of crack.webs) {
+            ctx.moveTo(web[0].x, web[0].y);
+            ctx.lineTo(web[1].x, web[1].y);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // =========================================================
+      // メインアニメーションループ（60fps維持）
+      // =========================================================
+      function updateAndRender(timestamp) {
+        if (!lastTime) lastTime = timestamp;
+        const dt = Math.min(0.05, Math.max(0.001, (timestamp - lastTime) / 1000));
+        lastTime = timestamp;
+
+        ctx.clearRect(0, 0, width, height);
+
+        // 画面シェイク適用
+        ctx.save();
+        if (shakeIntensity > 0.25) {
+          const sx = (Math.random() - 0.5) * shakeIntensity;
+          const sy = (Math.random() - 0.5) * shakeIntensity;
+          ctx.translate(sx, sy);
+          shakeIntensity *= Math.pow(0.0018, dt);
+        } else {
+          shakeIntensity = 0;
+        }
+
+        // パンチズーム（着弾点へ一瞬寄って戻る）
+        if (punch > 0.0008) {
+          const z = 1 + punch;
+          ctx.translate(punchX, punchY);
+          ctx.scale(z, z);
+          ctx.translate(-punchX, -punchY);
+          punch *= Math.pow(0.00005, dt);
+        } else {
+          punch = 0;
+        }
+
+        // ガラス板の質感＆蓄積ヒビ
+        drawGlassBackdrop();
+        drawActiveCracks();
+        drawScreenCracks(dt);
+
+        // RADIALの亀裂ライン
+        for (let i = crackFlashes.length - 1; i >= 0; i--) {
+          const cf = crackFlashes[i];
+          cf.life -= dt * 3.2;
+          if (cf.life <= 0) {
+            crackFlashes.splice(i, 1);
+            continue;
+          }
+          ctx.save();
+          ctx.strokeStyle = `rgba(220, 248, 255, ${(cf.life * 0.78).toFixed(3)})`;
+          ctx.lineWidth = 2.2;
+          ctx.shadowColor = 'rgba(120, 220, 255, 0.9)';
+          ctx.shadowBlur = 12;
+          const firstRing = cf.rings[0];
+          const outerRing = cf.rings[cf.rings.length - 1];
+          ctx.beginPath();
+          for (let j = 0; j < firstRing.length; j++) {
+            ctx.moveTo(cf.ox, cf.oy);
+            ctx.lineTo(outerRing[j].x, outerRing[j].y);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // SLASHの閃光ライン
+        for (let i = slashLines.length - 1; i >= 0; i--) {
+          const sl = slashLines[i];
+          sl.life -= dt * 4.8;
+          if (sl.life <= 0) {
+            slashLines.splice(i, 1);
+            continue;
+          }
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = `rgba(140, 230, 255, ${(sl.life * 0.55).toFixed(3)})`;
+          ctx.lineWidth = Math.max(1, sl.width * sl.life * 2.5);
+          ctx.beginPath();
+          ctx.moveTo(sl.x1, sl.y1);
+          ctx.lineTo(sl.x2, sl.y2);
+          ctx.stroke();
+
+          ctx.strokeStyle = `rgba(255, 255, 255, ${sl.life.toFixed(3)})`;
+          ctx.lineWidth = Math.max(1.2, sl.width * sl.life * 0.85);
+          ctx.beginPath();
+          ctx.moveTo(sl.x1, sl.y1);
+          ctx.lineTo(sl.x2, sl.y2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // TEMPEREDの細かい網目ライン
+        for (let i = temperedNets.length - 1; i >= 0; i--) {
+          const tn = temperedNets[i];
+          tn.life -= dt * 5.2;
+          if (tn.life <= 0) {
+            temperedNets.splice(i, 1);
+            continue;
+          }
+          ctx.save();
+          ctx.strokeStyle = `rgba(215, 246, 255, ${(tn.life * 0.42).toFixed(3)})`;
+          ctx.lineWidth = 1;
+          const step = 46;
+          ctx.beginPath();
+          for (let x = -height; x < width + height; x += step) {
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x + height, height);
+            ctx.moveTo(x + height, 0);
+            ctx.lineTo(x, height);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // SEISMICの太く激しい亀裂ライン
+        for (let i = seismicCracks.length - 1; i >= 0; i--) {
+          const sc = seismicCracks[i];
+          sc.life -= dt * 3.8;
+          if (sc.life <= 0) {
+            seismicCracks.splice(i, 1);
+            continue;
+          }
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'miter';
+          ctx.strokeStyle = `rgba(225, 248, 255, ${(sc.life * 0.9).toFixed(3)})`;
+          ctx.lineWidth = Math.max(1, 3.5 * sc.life);
+          for (const pts of sc.lines) {
+            if (pts.length < 2) continue;
+            ctx.beginPath();
+            ctx.moveTo(pts[0].x, pts[0].y);
+            for (let j = 1; j < pts.length; j++) {
+              ctx.lineTo(pts[j].x, pts[j].y);
+            }
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // VORTEXの吸い込み→爆発リング
+        for (let i = vortexFields.length - 1; i >= 0; i--) {
+          const vf = vortexFields[i];
+          vf.age += dt;
+          if (vf.age >= vf.maxAge) {
+            vortexFields.splice(i, 1);
+            continue;
+          }
+          ctx.save();
+          if (vf.age < 0.17) {
+            const t = vf.age / 0.17;
+            const r = safeRadius((1 - t) * 190);
+            ctx.beginPath();
+            ctx.arc(vf.x, vf.y, r, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(140, 225, 255, ${(0.25 + t * 0.65).toFixed(3)})`;
+            ctx.lineWidth = 2 + t * 4;
+            ctx.stroke();
+          } else {
+            if (!vf.burstDone) {
+              vf.burstDone = true;
+              shakeIntensity = Math.min(34, shakeIntensity + 14);
+            }
+            const t = (vf.age - 0.17) / (vf.maxAge - 0.17);
+            const r = safeRadius(16 + t * Math.min(width, height) * 0.62);
+            ctx.beginPath();
+            ctx.arc(vf.x, vf.y, r, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(215, 248, 255, ${((1 - t) * 0.9).toFixed(3)})`;
+            ctx.lineWidth = Math.max(1, (1 - t) * 7);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // 飛び散る多角形ガラス破片の物理更新＆描画
+        const comboGlintBoost = Math.min(0.25, comboCount * 0.01);
+        for (let i = shards.length - 1; i >= 0; i--) {
+          const s = shards[i];
+
+          if (s.vortex && s.vortex.phase === 'implode') {
+            s.vortex.timer -= dt;
+            const dx = s.vortex.ox - s.x;
+            const dy = s.vortex.oy - s.y;
+            const dist = Math.max(8, Math.hypot(dx, dy));
+            const pull = 1250;
+            const swirl = 720 * s.vortex.swirlDir;
+            s.vx = (dx / dist) * pull - (dy / dist) * swirl;
+            s.vy = (dy / dist) * pull + (dx / dist) * swirl;
+            s.x += s.vx * dt;
+            s.y += s.vy * dt;
+            s.angle += s.vAngle * dt * 1.4;
+            s.rot3D += s.vRot3D * dt;
+
+            if (s.vortex.timer <= 0) {
+              s.vortex.phase = 'explode';
+              const outAngle = Math.atan2(s.y - s.vortex.oy, s.x - s.vortex.ox) + (Math.random() - 0.5) * 0.3;
+              const blast = 1050 + Math.random() * 900;
+              s.vx = Math.cos(outAngle) * blast;
+              s.vy = Math.sin(outAngle) * blast - 140;
+            }
+          } else {
+            s.vy += s.gravity * dt;
+            s.x += s.vx * dt;
+            s.y += s.vy * dt;
+            s.angle += s.vAngle * dt;
+            s.rot3D += s.vRot3D * dt;
+            s.life -= s.decay * dt;
+          }
+
+          if (s.life <= 0 || s.y > height + 300 || s.x < -300 || s.x > width + 300) {
+            shards.splice(i, 1);
+            continue;
+          }
+
+          ctx.save();
+          ctx.translate(s.x, s.y);
+          ctx.rotate(s.angle);
+          const scaleY = Math.max(0.18, Math.abs(Math.cos(s.rot3D)));
+          ctx.scale(1, scaleY);
+
+          const glint = Math.pow(Math.max(0, Math.sin(s.rot3D + s.highlightPhase)), 6);
+          const fillAlpha = Math.min(0.85, (s.tintAlpha + glint * (0.48 + comboGlintBoost)) * s.life);
+          const strokeAlpha = Math.min(0.95, (0.52 + glint * 0.45) * s.life);
+
+          ctx.beginPath();
+          ctx.moveTo(s.points[0].x, s.points[0].y);
+          for (let j = 1; j < s.points.length; j++) {
+            ctx.lineTo(s.points[j].x, s.points[j].y);
+          }
+          ctx.closePath();
+
+          ctx.fillStyle = `hsla(${s.hue.toFixed(0)}, 70%, ${(76 + glint * 20).toFixed(0)}%, ${fillAlpha.toFixed(3)})`;
+          ctx.fill();
+          ctx.strokeStyle = `hsla(${s.hue.toFixed(0)}, 100%, 94%, ${strokeAlpha.toFixed(3)})`;
+          ctx.lineWidth = 1.1 + glint * 1.8;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 衝撃波リングの更新＆描画
+        for (let i = shockwaves.length - 1; i >= 0; i--) {
+          const sw = shockwaves[i];
+          sw.radius = safeRadius(sw.radius + (sw.maxRadius - sw.radius) * Math.min(1, dt * 12) + 220 * dt);
+          sw.alpha -= dt * 3.1;
+
+          if (sw.alpha <= 0) {
+            shockwaves.splice(i, 1);
+            continue;
+          }
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(185, 238, 255, ${sw.alpha.toFixed(3)})`;
+          ctx.lineWidth = Math.max(1, sw.lineWidth * sw.alpha);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 微細ガラスダスト＆スパーク＆強化ガラス粒の更新＆描画
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          if (p.delay > 0) {
+            p.delay -= dt;
+            continue;
+          }
+          if (p.drag) {
+            const k = Math.pow(p.drag, dt);
+            p.vx *= k;
+            p.vy *= k;
+          }
+          p.vy += p.gravity * dt;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.rot += p.vRot * dt;
+          p.life -= p.decay * dt;
+
+          if (p.shape === 'streak' && !p.bounced && p.y > height - 2 && p.vy > 0) {
+            p.bounced = true;
+            p.y = height - 2;
+            p.vy *= -(0.25 + Math.random() * 0.25);
+            p.vx *= 0.6;
+          }
+          if (p.life <= 0 || p.y > height + 40) {
+            particles.splice(i, 1);
+            continue;
+          }
+
+          if (p.shape === 'streak') {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.lineCap = 'round';
+            const heat = Math.max(0, Math.min(1, p.life));
+            // 外側：虹色の光
+            ctx.strokeStyle = `hsla(${p.hue.toFixed(0)}, 100%, ${(55 + heat * 17).toFixed(0)}%, ${Math.min(1, heat * 1.4).toFixed(3)})`;
+            ctx.lineWidth = p.size * 2;
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(p.x - p.vx * 0.045, p.y - p.vy * 0.045);
+            ctx.stroke();
+            // 芯：白く光る
+            ctx.strokeStyle = `hsla(${p.hue.toFixed(0)}, 100%, ${(85 + heat * 13).toFixed(0)}%, ${(heat * heat).toFixed(3)})`;
+            ctx.lineWidth = p.size * 0.7;
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(p.x - p.vx * 0.025, p.y - p.vy * 0.025);
+            ctx.stroke();
+            ctx.restore();
+            continue;
+          }
+
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+
+          if (p.shape === 'diamond') {
+            const sparkle = p.isGlint ? (0.55 + 0.45 * Math.abs(Math.sin(p.rot * 2.5))) : 0.72;
+            ctx.fillStyle = `rgba(225, 248, 255, ${(p.life * sparkle).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.moveTo(0, -p.size);
+            ctx.lineTo(p.size * 0.75, 0);
+            ctx.lineTo(0, p.size);
+            ctx.lineTo(-p.size * 0.75, 0);
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            ctx.fillStyle = p.isGlint
+              ? `rgba(255, 255, 255, ${p.life.toFixed(3)})`
+              : `rgba(165, 228, 255, ${(p.life * 0.85).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.moveTo(0, -p.size);
+            ctx.lineTo(p.size * 0.72, p.size);
+            ctx.lineTo(-p.size * 0.72, p.size * 0.6);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        // 着弾点グロー（加算合成・局所のみ）
+        for (let i = impactGlows.length - 1; i >= 0; i--) {
+          const g = impactGlows[i];
+          g.life -= dt * 3.4;
+          if (g.life <= 0) { impactGlows.splice(i, 1); continue; }
+          const r = safeRadius(g.r * (1.4 - g.life * 0.4));
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const grad = ctx.createRadialGradient(g.x, g.y, 0, g.x, g.y, r);
+          grad.addColorStop(0, `hsla(${g.hue.toFixed(0)}, 100%, 85%, ${(g.life * 0.75).toFixed(3)})`);
+          grad.addColorStop(0.35, `hsla(${g.hue.toFixed(0)}, 100%, 60%, ${(g.life * 0.35).toFixed(3)})`);
+          grad.addColorStop(1, 'hsla(0, 0%, 0%, 0)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(g.x - r, g.y - r, r * 2, r * 2);
+          ctx.restore();
+        }
+
+        ctx.restore(); // シェイク解除
+
+        requestAnimationFrame(updateAndRender);
+      }
+
+      // =========================================================
+      // イベントリスナー（canvas限定pointerdownでUI誤発火を完全防止）
+      // =========================================================
+      function selectPattern(pattern) {
+        selectedPattern = pattern;
+        patternBtns.forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.pattern === pattern);
+        });
+      }
+
+      function resetAll() {
+        shards = [];
+        particles = [];
+        shockwaves = [];
+        crackFlashes = [];
+        slashLines = [];
+        seismicCracks = [];
+        temperedNets = [];
+        vortexFields = [];
+        activeCracks = [];
+        impactGlows = [];
+        screenCracks = [];
+        shakeIntensity = 0;
+        punch = 0;
+        comboCount = 0;
+        comboHud.classList.remove('visible');
+        updateCrackGaugeUI();
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+        lastPointerX = e.clientX;
+        lastPointerY = e.clientY;
+        triggerImpact(e.clientX, e.clientY);
+        // Android：割った手応えを短い振動で
+        try { if (navigator.vibrate) navigator.vibrate(18); } catch (_err) {}
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        lastPointerX = e.clientX;
+        lastPointerY = e.clientY;
+      });
+
+      modeToggleBtn.addEventListener('click', () => {
+        shatterMode = shatterMode === 'instant' ? 'crack' : 'instant';
+        activeCracks = [];
+        if (shatterMode === 'instant') {
+          modeToggleBtn.textContent = '無限連打 (Instant)';
+          modeToggleBtn.classList.add('active');
+          modeHint.textContent = '無限連打 × ランダム(MIX)：押すたびに多彩な割れ方で即粉砕（1〜6キーで切替）';
+        } else {
+          modeToggleBtn.textContent = 'ヒビ連打 (Crack → Burst)';
+          modeToggleBtn.classList.remove('active');
+          modeHint.textContent = 'ヒビ連打：4回ヒビを刻んで5回目で一気に大粉砕！（1〜6キーで切替）';
+        }
+        updateCrackGaugeUI();
+      });
+
+      soundToggleBtn.addEventListener('click', () => {
+        soundEnabled = !soundEnabled;
+        soundLabel.textContent = soundEnabled ? '音 ON' : '音 OFF';
+        soundToggleBtn.classList.toggle('muted', !soundEnabled);
+        if (soundEnabled) ensureAudio();
+      });
+
+      clearBtn.addEventListener('click', resetAll);
+
+      patternBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectPattern(btn.dataset.pattern);
+        });
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space' || e.code === 'Enter') {
+          if (document.activeElement && document.activeElement.tagName === 'BUTTON') return;
+          e.preventDefault();
+          const x = lastPointerX !== null ? lastPointerX : width * (0.3 + Math.random() * 0.4);
+          const y = lastPointerY !== null ? lastPointerY : height * (0.3 + Math.random() * 0.4);
+          triggerImpact(x, y);
+        } else if (e.key === 'r' || e.key === 'R') {
+          resetAll();
+        } else if (e.key >= '1' && e.key <= '6') {
+          const map = ['mix', 'radial', 'slash', 'tempered', 'vortex', 'seismic'];
+          selectPattern(map[Number(e.key) - 1]);
+        }
+      });
+
+      window.addEventListener('resize', resizeCanvas);
+
+      // 初期化＆ループ開始
+      // アプリとしてインストール＆オフライン起動できるようにする
+      if ('serviceWorker' in navigator && location.protocol === 'https:') {
+        navigator.serviceWorker.register('sw.js').catch(() => {});
+      }
+
+      window.addEventListener('load', () => {
+        resizeCanvas();
+        updateCrackGaugeUI();
+        requestAnimationFrame(updateAndRender);
+      });
+    })();
+  </script>
+</body>
+</html>
